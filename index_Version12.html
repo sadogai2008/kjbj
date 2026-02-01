@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>洲本城 — ヒーロー上にYahoo天気</title>
+  <meta name="description" content="ヒーロー上にYahooの天気を表示するデモ（洲本市固定）">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;700&family=Noto+Sans+JP:wght@300;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root{
+      --bg:#050607; --panel:#0b0f12; --ink:#efeef0; --muted:#9aa0a6; --accent:#d4b46a;
+    }
+    *{box-sizing:border-box;}
+    html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans JP",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial;}
+    .hero{position:relative;height:80vh;min-height:480px;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+    .hero-bg{position:absolute;inset:0;background-image:url('assets/hero-1.jpg');background-size:cover;background-position:center;filter:brightness(.6);z-index:0;}
+    .hero-overlay{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0.35),rgba(0,0,0,0.6));z-index:1;}
+    .hero-inner{position:relative;z-index:2;padding:48px;max-width:1100px;width:100%;}
+    h1{font-family:"Noto Serif JP",serif;font-size:40px;margin:0 0 8px;}
+    p.lead{color:var(--muted);margin:0 0 12px;}
+    /* weather card on hero */
+    .hero-weather {
+      position: absolute;
+      top: 28px;
+      right: 28px;
+      z-index: 30;
+      width: 220px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.02));
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 12px 36px rgba(0,0,0,0.45);
+      color: var(--ink);
+    }
+    .hw-icon{width:64px;height:64px;background-size:contain;background-position:center;background-repeat:no-repeat;flex:0 0 64px;}
+    .hw-temp{font-size:22px;font-weight:700;}
+    .hw-desc{color:var(--muted);font-size:13px;margin-top:4px;}
+    .hw-mini{margin-top:8px;font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px;}
+    @media(max-width:900px){
+      .hero-weather{right:12px;top:12px;width:180px;padding:10px;}
+      .hw-icon{width:52px;height:52px;flex:0 0 52px;}
+    }
+    /* basic layout */
+    main{padding:36px;max-width:1100px;margin:0 auto;color:var(--ink);}
+  </style>
+</head>
+<body>
+  <main>
+    <section class="hero" role="banner" aria-label="ヒーロー">
+      <div class="hero-bg" aria-hidden="true"></div>
+      <div class="hero-overlay" aria-hidden="true"></div>
+
+      <!-- ヒーロー上の天気カード -->
+      <div class="hero-weather" role="region" aria-label="洲本市の天気">
+        <div id="hwIcon" class="hw-icon" aria-hidden="true"></div>
+        <div style="flex:1;">
+          <div id="hwTemp" class="hw-temp">--°C</div>
+          <div id="hwDesc" class="hw-desc">読み込み中…</div>
+          <div class="hw-mini">
+            <div><span style="opacity:.9">High</span> <strong id="hwHigh">--°C</strong></div>
+            <div><span style="opacity:.9">Low</span> <strong id="hwLow">--°C</strong></div>
+            <div><span style="opacity:.9">降水</span> <strong id="hwPop">--%</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-inner">
+        <h1>洲本城 — 石と時間の景色</h1>
+        <p class="lead">洲本市（固定）の今日の天気をヒーロー上に表示しています。</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>概要</h2>
+      <p>ここに本文やイベント情報、ギャラリーなどを追加します。</p>
+    </section>
+  </main>
+
+  <script>
+  (function(){
+    // 取得対象：あなたが提示したURL（appidは角括弧を外してそのまま使用）
+    // 角括弧（全角）をはずした appid:
+    const APPID = 'dj00aiZpPTV6WnpEeURGVlJzZCZzPWNvbnN1bWVyc2VjcmV0Jng9MGY-';
+    const COORDS = '34.337703,134.902875';
+    // try JSON (if supported) first, then fallback to XML parse
+    const urlJson = `https://map.yahooapis.jp/weather/V1/place?coordinates=${COORDS}&appid=${encodeURIComponent(APPID)}&output=json`;
+    const urlXml  = `https://map.yahooapis.jp/weather/V1/place?coordinates=${COORDS}&appid=${encodeURIComponent(APPID)}`;
+
+    // DOM elements
+    const elIcon = document.getElementById('hwIcon');
+    const elTemp = document.getElementById('hwTemp');
+    const elDesc = document.getElementById('hwDesc');
+    const elHigh = document.getElementById('hwHigh');
+    const elLow  = document.getElementById('hwLow');
+    const elPop  = document.getElementById('hwPop');
+
+    // utility: safe (() => value) wrapper
+    function safe(fn, fallback = undefined){
+      try { const v = fn(); return (v === undefined || v === null) ? fallback : v; } catch(e){ return fallback; }
+    }
+
+    // map possible JSON structure from Yahoo (try a few common paths)
+    function extractFromJson(json){
+      // console.log('json', json);
+      // Known structure (if output=json): maybe json.Feature -> array or object
+      const feature = json.Feature || (Array.isArray(json?.Feature) ? json.Feature[0] : null) || (Array.isArray(json) ? json[0] : null) || json;
+      // try to locate weather info in a few possible places
+      // 1) Feature.Property.WeatherList.Weather[0]
+      let w = safe(()=> feature.Property.WeatherList.Weather && feature.Property.WeatherList.Weather[0]);
+      if(!w && feature.Property && feature.Property.WeatherList && Array.isArray(feature.Property.WeatherList)) {
+        // sometimes WeatherList is array
+        w = safe(()=> feature.Property.WeatherList[0].Weather && feature.Property.WeatherList[0].Weather[0]);
+      }
+      // 2) Feature.Property.Weather (different shape)
+      if(!w) w = safe(()=> feature.Property.Weather && feature.Property.Weather[0]);
+      // 3) fallback to first nested object that has 'Temperature' or 'Rainfall' fields
+      if(!w){
+        const findRec = (obj) => {
+          if(!obj || typeof obj !== 'object') return null;
+          if('Temperature' in obj || 'Rainfall' in obj || 'Telop' in obj || 'Image' in obj) return obj;
+          for(const k of Object.keys(obj)){
+            const r = findRec(obj[k]);
+            if(r) return r;
+          }
+          return null;
+        };
+        w = findRec(feature);
+      }
+      // Now pick values if available
+      const telop = safe(()=> w.Telop || w.Description || w.Name || w.title || w.caption);
+      // Temperature could be nested under w.Temperature or w.Temperature.value
+      let currentTemp = safe(()=> w.Temperature.Value || w.Temperature && w.Temperature.value) || safe(()=> feature.Property?.WeatherList?.Weather[0]?.Temperature?.Value) || undefined;
+      // daily high/low maybe in w.Temperature.Max / Min
+      const high = safe(()=> w.Temperature?.Max?.Value || w.Temperature?.Max) || undefined;
+      const low  = safe(()=> w.Temperature?.Min?.Value || w.Temperature?.Min) || undefined;
+      // pop or rainfall chance
+      const pop = safe(()=> w.RainfallChance || w.Pop || w.precipitation) || undefined;
+      // image/icon
+      const imageUrl = safe(()=> w.Image && (w.Image.Url || w.Image.url) ) || safe(()=> w.Image && w.Image[0] && (w.Image[0].Url || w.Image[0].url));
+      return { telop, currentTemp, high, low, pop, imageUrl, raw: w };
+    }
+
+    // parse XML and try to extract similar fields (robust lookups)
+    function extractFromXml(doc){
+      // console.log('xml doc', doc);
+      // try common tags: <Telop> <Temperature> <Rainfall> <Image><Url> etc.
+      const telop = (doc.querySelector('Telop') || doc.querySelector('Name') || doc.querySelector('Description'))?.textContent || null;
+      // Temperature may be nested, try several selectors
+      const tempNode = doc.querySelector('Temperature') || doc.querySelector('Temperature > Value') || doc.querySelector('Observation > Temperature');
+      let currentTemp = null;
+      if(tempNode){
+        // if Temperature has child Value tag
+        const v = tempNode.querySelector('Value');
+        currentTemp = v ? v.textContent : tempNode.textContent;
+      } else {
+        // try specific tags like 'Current' or 'Temp'
+        currentTemp = (doc.querySelector('CurrentTemperature') || doc.querySelector('Temp'))?.textContent || null;
+      }
+      // high/low
+      const high = (doc.querySelector('Max > Value') || doc.querySelector('TemperatureMax') || doc.querySelector('High'))?.textContent || null;
+      const low  = (doc.querySelector('Min > Value') || doc.querySelector('TemperatureMin') || doc.querySelector('Low'))?.textContent || null;
+      // pop / rainfall chance fields
+      const pop = (doc.querySelector('RainfallChance') || doc.querySelector('Pop') || doc.querySelector('ProbabilityOfPrecipitation'))?.textContent || null;
+      // image
+      const imageUrl = (doc.querySelector('Image > Url') || doc.querySelector('Image > url'))?.textContent || null;
+      return { telop, currentTemp, high, low, pop, imageUrl, rawDoc: doc };
+    }
+
+    // safe set DOM helper
+    function setText(el, v, fallback='--'){ if(!el) return; el.textContent = (v !== undefined && v !== null && String(v).trim() !== '') ? String(v) : fallback; }
+
+    async function loadWeather(){
+      // try JSON endpoint
+      try {
+        const r = await fetch(urlJson, { cache: 'no-cache' });
+        if (!r.ok) throw new Error('JSON endpoint responded ' + r.status);
+        const j = await r.json();
+        console.log('Yahoo JSON response:', j);
+        const extracted = extractFromJson(j);
+        console.log('extracted json:', extracted);
+        // fill UI
+        setText(elTemp, extracted.currentTemp ? `${Math.round(Number(extracted.currentTemp))}°C` : '--°C');
+        setText(elDesc, extracted.telop || extracted.imageUrl || '—');
+        setText(elHigh, extracted.high ? `${Math.round(Number(extracted.high))}°C` : '--°C');
+        setText(elLow, extracted.low ? `${Math.round(Number(extracted.low))}°C` : '--°C');
+        setText(elPop, extracted.pop ? String(extracted.pop) : '--%');
+        if(extracted.imageUrl) elIcon.style.backgroundImage = `url('${extracted.imageUrl}')`;
+        return;
+      } catch (e){
+        console.warn('JSON fetch failed or JSON not supported, fallback to XML', e);
+      }
+
+      // fallback to XML
+      try {
+        const r2 = await fetch(urlXml, { cache: 'no-cache' });
+        if (!r2.ok) throw new Error('XML endpoint responded ' + r2.status);
+        const txt = await r2.text();
+        // parse XML
+        const doc = new DOMParser().parseFromString(txt, 'application/xml');
+        console.log('Yahoo XML response parsed:', doc);
+        const extracted = extractFromXml(doc);
+        console.log('extracted xml:', extracted);
+        setText(elTemp, extracted.currentTemp ? `${Math.round(Number(extracted.currentTemp))}°C` : '--°C');
+        setText(elDesc, extracted.telop || '—');
+        setText(elHigh, extracted.high ? `${Math.round(Number(extracted.high))}°C` : '--°C');
+        setText(elLow, extracted.low ? `${Math.round(Number(extracted.low))}°C` : '--°C');
+        setText(elPop, extracted.pop ? String(extracted.pop) : '--%');
+        if(extracted.imageUrl) hwIcon.style.backgroundImage = `url('${extracted.imageUrl}')`;
+        return;
+      } catch(err){
+        console.error('XML fetch/parse failed', err);
+        setText(elDesc, '天気情報を取得できません');
+        setText(elTemp, '--°C');
+        setText(elHigh, '--°C');
+        setText(elLow, '--°C');
+        setText(elPop, '--%');
+      }
+    }
+
+    // Initial call
+    loadWeather();
+
+    // update every 10 minutes
+    setInterval(loadWeather, 10 * 60 * 1000);
+
+  })();
+  </script>
+</body>
+</html>
